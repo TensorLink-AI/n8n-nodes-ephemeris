@@ -1,0 +1,201 @@
+{
+  "name": "AI credit runway (Ephemeris)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## AI credit runway\nDaily: fetch daily spend, forecast 30 days with Ephemeris, and warn when the cumulative MEDIAN spend would use up the remaining budget in under 14 days.\n\n**How to read the result.** Summing daily medians gives a point estimate of cumulative spend, NOT a probability of running out. Do not sum the low/high quantiles across days to get a range for the total: they are marginal per-day quantiles. Spend with spikes will usually run out sooner than the median path suggests.\n\n**Setup:** 1) replace the placeholder URL in 'Fetch daily spend'. It must return JSON like {\"daily_spend\": [12.1, 11.4, ...], \"remaining_budget\": 850.0} with daily_spend oldest first; 2) add your Ephemeris API credential; 3) connect Slack. Each run spends credits.",
+        "height": 420,
+        "width": 560
+      },
+      "name": "Read me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -340
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "name": "Every day 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://example.com/api/daily-spend",
+        "options": {}
+      },
+      "name": "Fetch daily spend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "forecast",
+        "operation": "create",
+        "seriesInput": "field",
+        "valuesField": "daily_spend",
+        "horizon": 30,
+        "mode": "route",
+        "quantiles": "0.1,0.5,0.9",
+        "simplify": true,
+        "idempotencyKey": "",
+        "options": {
+          "freq": "D"
+        }
+      },
+      "name": "Ephemeris forecast",
+      "type": "n8n-nodes-ephemeris.ephemeris",
+      "typeVersion": 1,
+      "position": [
+        440,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const BUDGET_WARNING_DAYS = 14;\n\nconst source = $('Fetch daily spend').first().json;\nconst remaining = Number(source.remaining_budget);\nif (!Number.isFinite(remaining)) throw new Error('remaining_budget missing from the HTTP response');\n\nconst median = $input.first().json.median;   // simplified output: median per day, 30 values\nif (!Array.isArray(median)) throw new Error('No median in the forecast; keep Simplify on and include quantile 0.5');\n\n// Cumulative sum of daily MEDIANS: a point estimate of cumulative spend, not a probability.\nlet cumulative = 0;\nlet runwayDays = null;   // null = budget lasts beyond the forecast horizon\nfor (let day = 0; day < median.length; day++) {\n  cumulative += median[day];\n  if (cumulative > remaining) { runwayDays = day + 1; break; }\n}\n\nreturn [{\n  json: {\n    runway_days: runwayDays,\n    horizon_days: median.length,\n    remaining_budget: remaining,\n    under_warning: runwayDays !== null && runwayDays < BUDGET_WARNING_DAYS,\n    note: 'Point estimate from cumulative daily medians. Not a probability of running out.',\n  },\n}];"
+      },
+      "name": "Compute runway",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.under_warning }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Under 14 days?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#finops",
+          "mode": "name"
+        },
+        "text": "=AI credit runway: at the median forecast, the remaining budget of {{ $json.remaining_budget }} is used up in about {{ $json.runway_days }} days (point estimate, not a probability).",
+        "otherOptions": {}
+      },
+      "name": "Slack alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1100,
+        120
+      ]
+    }
+  ],
+  "connections": {
+    "Every day 08:00": {
+      "main": [
+        [
+          {
+            "node": "Fetch daily spend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch daily spend": {
+      "main": [
+        [
+          {
+            "node": "Ephemeris forecast",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ephemeris forecast": {
+      "main": [
+        [
+          {
+            "node": "Compute runway",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute runway": {
+      "main": [
+        [
+          {
+            "node": "Under 14 days?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Under 14 days?": {
+      "main": [
+        [
+          {
+            "node": "Slack alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false,
+  "tags": []
+}

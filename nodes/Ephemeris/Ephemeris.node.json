@@ -1,0 +1,18 @@
+{
+	"node": "n8n-nodes-ephemeris.ephemeris",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["Analytics"],
+	"resources": {
+		"credentialDocumentation": [
+			{
+				"url": "https://github.com/TensorLink-AI/n8n-nodes-ephemeris#credentials"
+			}
+		],
+		"primaryDocumentation": [
+			{
+				"url": "https://github.com/TensorLink-AI/n8n-nodes-ephemeris#readme"
+			}
+		]
+	}
+}

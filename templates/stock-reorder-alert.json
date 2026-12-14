@@ -1,0 +1,259 @@
+{
+  "name": "Stock reorder alert (Ephemeris)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Stock reorder alert\nWeekly: read daily sales, forecast 14 days with Ephemeris, and check whether demand over the lead time could exceed stock on hand.\n\n**How to read the result.** The Code node adds up the forecast MEDIAN over the lead time. That sum is a point estimate of demand (roughly a typical outcome), NOT a probability of a stockout. Do not add up the low/high quantiles over the lead time and call it a range either: those are marginal quantiles per day, and summing them does not give a quantile of the total.\n\n**Setup:** 1) pick your Google Sheets credential and set the sheet id/name (columns: date, units_sold, oldest first); 2) set STOCK_ON_HAND and LEAD_TIME_DAYS (max 14) in the 'Compare to stock' Code node; 3) add your Ephemeris API credential; 4) connect Slack and/or Email credentials. Each run spends credits.",
+        "height": 420,
+        "width": 560
+      },
+      "name": "Read me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -340
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      },
+      "name": "Every Monday 07:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Daily sales",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "name": "Read daily sales",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        220,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turn the sheet rows into one item holding the daily history, oldest first.\nconst values = $input.all()\n  .map((item) => Number(item.json.units_sold))\n  .filter((v) => Number.isFinite(v));\nif (values.length < 14) {\n  throw new Error('Need at least 14 daily values in the sheet, got ' + values.length);\n}\nreturn [{ json: { values } }];"
+      },
+      "name": "Collect daily sales",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "forecast",
+        "operation": "create",
+        "seriesInput": "field",
+        "valuesField": "values",
+        "horizon": 14,
+        "mode": "route",
+        "quantiles": "0.1,0.5,0.9",
+        "simplify": true,
+        "idempotencyKey": "",
+        "options": {
+          "freq": "D"
+        }
+      },
+      "name": "Ephemeris forecast",
+      "type": "n8n-nodes-ephemeris.ephemeris",
+      "typeVersion": 1,
+      "position": [
+        660,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Edit these two numbers for your product.\nconst STOCK_ON_HAND = 120;   // units in stock now\nconst LEAD_TIME_DAYS = 7;    // days until a reorder would arrive (max 14, the forecast horizon)\n\nconst forecast = $input.first().json;   // simplified output: one item per series\nconst median = forecast.median;         // median per day, 14 values\nif (!Array.isArray(median)) throw new Error('No median in the forecast; keep Simplify on and include quantile 0.5');\nif (LEAD_TIME_DAYS > median.length) throw new Error('LEAD_TIME_DAYS exceeds the forecast horizon');\n\n// Sum of daily MEDIANS = a point estimate of demand, not a probability and not a quantile of the total.\nconst medianDemandOverLeadTime = median\n  .slice(0, LEAD_TIME_DAYS)\n  .reduce((sum, v) => sum + v, 0);\n\nreturn [{\n  json: {\n    reorder: medianDemandOverLeadTime > STOCK_ON_HAND,\n    median_demand_over_lead_time: Math.round(medianDemandOverLeadTime * 10) / 10,\n    stock_on_hand: STOCK_ON_HAND,\n    lead_time_days: LEAD_TIME_DAYS,\n    note: 'Point estimate from summed daily medians. Not a stockout probability.',\n  },\n}];"
+      },
+      "name": "Compare to stock",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.reorder }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Reorder needed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "alerts@example.com",
+        "toEmail": "you@example.com",
+        "subject": "Reorder: forecast demand exceeds stock",
+        "emailFormat": "text",
+        "text": "=Typical (median) demand over the {{ $json.lead_time_days }}-day lead time is about {{ $json.median_demand_over_lead_time }} units; stock on hand is {{ $json.stock_on_hand }}.\n\nThis is a point estimate from summed daily medians, not a stockout probability.",
+        "options": {}
+      },
+      "name": "Email alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1340,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#replenishment",
+          "mode": "name"
+        },
+        "text": "=Reorder: median demand over the {{ $json.lead_time_days }}-day lead time is about {{ $json.median_demand_over_lead_time }} units vs {{ $json.stock_on_hand }} in stock (point estimate, not a probability).",
+        "otherOptions": {}
+      },
+      "name": "Slack alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1340,
+        220
+      ]
+    }
+  ],
+  "connections": {
+    "Every Monday 07:00": {
+      "main": [
+        [
+          {
+            "node": "Read daily sales",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read daily sales": {
+      "main": [
+        [
+          {
+            "node": "Collect daily sales",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect daily sales": {
+      "main": [
+        [
+          {
+            "node": "Ephemeris forecast",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ephemeris forecast": {
+      "main": [
+        [
+          {
+            "node": "Compare to stock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare to stock": {
+      "main": [
+        [
+          {
+            "node": "Reorder needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reorder needed?": {
+      "main": [
+        [
+          {
+            "node": "Email alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Slack alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false,
+  "tags": []
+}
