@@ -1,6 +1,6 @@
 {
 	"name": "n8n-nodes-ephemeris",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "n8n community node for the Ephemeris time-series forecasting API: probabilistic forecasts from a panel of zero-shot foundation models",
 	"license": "MIT",
 	"homepage": "https://ephemeris.cascade.industries/docs",
